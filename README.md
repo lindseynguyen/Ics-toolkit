@@ -1,5 +1,7 @@
 # ics-ctf-toolkit
 
+![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue) ![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen) ![Licence: MIT](https://img.shields.io/badge/licence-MIT-green) ![Telemetry: none](https://img.shields.io/badge/telemetry-none-lightgrey)
+
 Analysis tooling for OT/ICS artefacts: packet captures carrying industrial
 protocols, firmware and cartridge images, and legacy HMI binaries.
 
@@ -23,8 +25,28 @@ capture - request/response pairing with success and failure separated, a
 register map, a select-before-operate audit, an SZL fingerprinting summary.
 That is the gap these scripts fill, and they do it with no dependencies, so
 they run on an air-gapped analysis box with a stock Python.
----
-If this tool saved you time on an OT or AI security assessment, you can [☕ support the project](https://techsavant013.gumroad.com/coffee). Free checklists: [techsavant013.gumroad.com](https://techsavant013.gumroad.com)
+
+What that looks like on the synthetic BACnet fixture - who tried which
+password against which controller, and which attempts the device accepted:
+
+```text
+$ python3 tools/bacnet-triage.py fixtures/bacnet_bms.pcap --dcc
+== attempts per (attacker, target) pair ===========================
+src          target       total attempts  failed/no-resp  accepted
+10.20.30.77  10.20.30.10  6               4               2
+10.20.30.77  10.20.30.11  1               0               1
+10.20.30.77  10.20.30.12  1               0               1
+10.20.30.77  10.20.30.13  1               0               1
+
+passwords that were accepted:
+  frame 20  10.20.30.77 -> 10.20.30.10  'Rivermill24'
+  frame 22  10.20.30.77 -> 10.20.30.11  'Rivermill24'
+  ...
+```
+
+Every row carries the frame number, so each finding can be checked in
+Wireshark and cited in a report.
+
 ## Requirements
 
 Python 3.9+. No required third-party packages: the pcap/pcapng reader, every
@@ -232,7 +254,7 @@ is duplicated between the two repositories.
 For people using this toolkit to learn OT security and working toward the ISA/IEC 62443 certificates:
 
 - **[OT/ICS Security Quick Audit Checklist 2026](https://techsavant013.gumroad.com/l/ot-ics-quick-audit-checklist?utm_source=github&utm_medium=readme&utm_campaign=ics-toolkit)** (free, pay what you want): 35 evidence-based checks mapped to IEC 62443.
-- **[ISA/IEC 62443 Fundamentals Specialist practice exams](https://techsavant013.gumroad.com/l/iec62443-fundamentals-practice-exams?utm_source=github&utm_medium=readme&utm_campaign=ics-toolkit)** (244 questions) and the **[IC33 Risk Assessment Practice Kit](https://techsavant013.gumroad.com/l/ic33-risk-assessment-practice-kit?utm_source=github&utm_medium=readme&utm_campaign=ics-toolkit)** (254 questions): independent practice material with every answer explained.
+- **[ISA/IEC 62443 Fundamentals Specialist practice exams](https://techsavant013.gumroad.com/l/iec62443-fundamentals-practice-exams?utm_source=github&utm_medium=readme&utm_campaign=ics-toolkit)** (304 questions), the **[IC33 Risk Assessment Practice Kit](https://techsavant013.gumroad.com/l/ic33-risk-assessment-practice-kit?utm_source=github&utm_medium=readme&utm_campaign=ics-toolkit)** (294 questions) and the **[IC34 Design Specialist Practice Pro](https://techsavant013.gumroad.com/l/ic34-design-specialist-practice-pro?utm_source=github&utm_medium=readme&utm_campaign=ics-toolkit)**: independent practice material with every answer explained.
 
 ## Scope and intent
 
@@ -244,5 +266,7 @@ captures and files you are authorised to analyse.
 ## Licence
 
 MIT - see [LICENSE](LICENSE).
+
 ---
+
 If this tool saved you time on an OT or AI security assessment, you can [☕ support the project](https://techsavant013.gumroad.com/coffee). Free checklists: [techsavant013.gumroad.com](https://techsavant013.gumroad.com)
