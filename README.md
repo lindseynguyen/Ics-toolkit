@@ -23,7 +23,8 @@ capture - request/response pairing with success and failure separated, a
 register map, a select-before-operate audit, an SZL fingerprinting summary.
 That is the gap these scripts fill, and they do it with no dependencies, so
 they run on an air-gapped analysis box with a stock Python.
-
+---
+If this tool saved you time on an OT or AI security assessment, you can [☕ support the project](https://techsavant013.gumroad.com/coffee). Free checklists: [techsavant013.gumroad.com](https://techsavant013.gumroad.com)
 ## Requirements
 
 Python 3.9+. No required third-party packages: the pcap/pcapng reader, every
