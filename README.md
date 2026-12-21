@@ -13,6 +13,8 @@ issued which command, to which point, with what value, and did the device
 accept it* - and the `docs/` directory explains the engineering behind each
 protocol so the answers mean something.
 
+![From an ICS capture to detection rules, offline](docs/images/workflow.png)
+
 **No challenge data, no flags and no solutions are included.** The fixtures
 under `tests/` are hand-built synthetic packets whose field values are known,
 so every decoder can be verified against ground truth.
