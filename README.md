@@ -244,3 +244,5 @@ captures and files you are authorised to analyse.
 ## Licence
 
 MIT - see [LICENSE](LICENSE).
+---
+If this tool saved you time on an OT or AI security assessment, you can [☕ support the project](https://techsavant013.gumroad.com/coffee). Free checklists: [techsavant013.gumroad.com](https://techsavant013.gumroad.com)
