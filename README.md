@@ -13,7 +13,7 @@ issued which command, to which point, with what value, and did the device
 accept it* - and the `docs/` directory explains the engineering behind each
 protocol so the answers mean something.
 
-![One synthetic case: a timeline showing which command the device accepted, verdicts for S7comm, IEC-104, DNP3 and Modbus, and the generated Suricata rule](docs/images/case-overview.png)
+![Condensed output from the synthetic captures: a timeline ending in an accepted BACnet command, what the device answered for S7comm, IEC-104, DNP3 and Modbus, and a generated Suricata rule](docs/images/case-overview.png)
 
 **No challenge data, no flags and no solutions are included.** The fixtures
 under `tests/` are hand-built synthetic packets whose field values are known,
