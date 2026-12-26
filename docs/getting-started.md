@@ -180,9 +180,11 @@ code being written **into** the controller. OB1 is the cyclic program - the
 code that runs every scan. This is the most consequential event that can
 appear in an S7 capture.
 
-**CPU STOP.** Two attempts, both answered with an error class. The PLC refused.
-That usually means the mode keyswitch is not in a remotely settable position,
-or the protection level requires a password. Note what this tells you: the
+**CPU STOP.** Two attempts, both answered with an error class. Neither PLC
+carried it out. Typical causes are a mode selector that does not allow remote
+changes or a protection level that asks for a password, but this particular code
+(class 0x81 code 0x04) only says that the service is not available or the frame
+was faulty. The PLC's diagnostic buffer has the real reason. Note what this tells you: the
 attacker *tried* to halt the plant and could not. Refusals are evidence.
 
 **Tag writes.** One real value written to `DB1.DBX2.0`: 4.25, where the PLC had
@@ -211,7 +213,8 @@ keep what answers - which is also what makes it so visible.
 
 **Writes are few and they matter.** Function 5 forced coil 17 to 0. On a real
 plant that single bit might be an alarm horn or a pump permissive. Function 16
-wrote two registers at address 40.
+wrote two registers at address 40. The `outcome` column shows that the device
+accepted both, and in which frame it said so.
 
 **Two registers are one number.** Click *Decode register pairs as floating
 point*: the pair reads 62.5 in big-endian order and nonsense in word-swapped
@@ -320,6 +323,11 @@ the writes, then the history file being cleared.
 Read it the way a responder does: **find the first `impact` row, then read
 upwards.** Access was obtained somewhere above it. Anything that silenced
 reporting sits between the two.
+
+Each command also carries the device's answer: accepted, refused, or no reply in
+the capture. Only accepted commands count as `impact`. Try it on
+`fixtures/dnp3_outstation.pcap`, where a breaker-style control and a cold
+restart were sent and nothing shows that either one worked.
 
 Every row carries the frame or line number it came from, so each sentence in
 your report stays checkable. `--csv` and `--md` export it.

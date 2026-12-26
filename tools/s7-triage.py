@@ -41,6 +41,7 @@ def main() -> None:
 
     pkts = _common.load_capture(args, args.pcap, ports=[args.port])
     msgs = s7comm.extract(pkts, args.port)
+    answers = s7comm.outcomes(msgs)      # before --src/--dst drop the replies
     if args.src:
         msgs = [m for m in msgs if m.src == args.src]
     if args.dst:
@@ -114,9 +115,10 @@ def main() -> None:
                 rows.append([m.frame, ts(m.ts), m.src, m.dst, m.function,
                              it.tag(), it.area, it.count, it.transport,
                              it.value if it.value is not None else "-",
-                             it.rc or "-"])
+                             it.rc or "-",
+                             answers[id(m)].text() if id(m) in answers else "-"])
         print(table(rows, ["frame", "time", "src", "dst", "op", "tag", "area",
-                           "count", "type", "value", "rc"]))
+                           "count", "type", "value", "item rc", "outcome"]))
         wr = [r for r in rows if r[4] == "write-var"]
         if wr:
             print(section("written values (IEEE-754 reals rounded)"))
@@ -129,15 +131,18 @@ def main() -> None:
             if m.function not in ("plc-control", "plc-stop") and m.group != "mode-transition":
                 continue
             rows.append([m.frame, ts(m.ts), m.src, m.dst, m.function or m.group,
-                         m.service or "-", m.rosctr, m.error or "-", m.detail])
+                         m.service or "-", m.rosctr, m.error or "-", m.detail,
+                         answers[id(m)].text() if id(m) in answers else "-"])
         print(table(rows, ["frame", "time", "src", "dst", "function", "service",
-                           "dir", "error", "note"]))
+                           "dir", "error", "note", "outcome"]))
         print("\nA job answered with an ack-data carrying a non-zero error class "
-              "means the CPU refused the request. Common causes: the CPU keyswitch "
-              "is in RUN-P/RUN (not remote-settable), the protection level requires "
-              "a password, or know-how protection is active. Cross-check the PLC's "
-              "diagnostic buffer (SZL 0x00A0) and the mode-transition cause "
-              "(SZL 0x0424) for the exact reason text.")
+              "means the CPU did not carry out the request. The usual suspects are a "
+              "mode selector in RUN on CPUs where RUN-P is the position that allows "
+              "remote changes, and a protection level that asks for a password. Error "
+              "class 0x81 code 0x04 is less specific: the service is not implemented "
+              "on the module, or the frame was faulty. The error alone rarely proves "
+              "the cause, so check the PLC's diagnostic buffer (SZL 0x00A0) and the "
+              "mode-transition cause (SZL 0x0424).")
 
     def timeline() -> None:
         print(section("timeline"))

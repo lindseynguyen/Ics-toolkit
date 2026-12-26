@@ -73,14 +73,20 @@ def main() -> None:
     if args.max_packets:
         filters["limit"] = args.max_packets
 
-    events = timeline.build(args.paths, min_severity=min_sev,
-                            keep_unmatched=args.keep_unmatched,
-                            log_year=args.log_year, **filters)
+    everything = timeline.build(args.paths, min_severity=0,
+                                keep_unmatched=args.keep_unmatched,
+                                log_year=args.log_year, **filters)
+    events = [e for e in everything if e.severity >= min_sev]
+    unanswered = [e for e in everything if "unanswered" in e.tags]
     syslog_sourced = {os.path.basename(e.source) for e in events
                       if e.ref.startswith("line") and e.ts}
     if syslog_sourced and not args.log_year:
         print("[syslog lines carry no year; using each file's modification "
               "year. Use --log-year to set it.]")
+    if not events and unanswered:
+        print(f"no events at this severity, but {len(unanswered)} command(s) have no "
+              "reply in the capture. Use --min-severity suspicious to list them.")
+        return
     if not events:
         print("no events found. If you expected log entries, try "
               "--keep-unmatched, or lower --min-severity.")
@@ -112,6 +118,15 @@ def main() -> None:
         print("Read the events immediately before the first one: that is "
               "usually where access was obtained, and anything that silenced "
               "reporting will sit between the two.")
+
+    if unanswered:
+        print(section("commands with no confirmed result"))
+        print(table([[e.iso(), e.actor or "-", e.target or "-", e.summary, e.ref]
+                     for e in unanswered],
+                    ["utc", "actor", "target", "what was sent", "ref"]))
+        print("\nThese were sent. The capture does not show whether they worked, so "
+              "they are not rated as impact. Check a later read, the device log or "
+              "the historian, and check that the capture saw both directions.")
 
     if args.gaps:
         g = timeline.gaps(events, args.gaps)

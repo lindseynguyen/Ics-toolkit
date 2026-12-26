@@ -52,21 +52,26 @@ def main() -> None:
     if iin:
         print(section("internal indications reported by outstations"))
         print(table([[k, v] for k, v in iin.most_common()], ["IIN flag", "count"]))
-        print("\ndevice-restart / config-corrupt / event-buffer-overflow after an "
-              "intrusion are strong impact indicators.")
+        print("\nconfig-corrupt and event-buffer-overflow after an intrusion are "
+              "impact indicators. device-restart stays set until the master clears "
+              "it, so it only counts when it appears after a restart command.")
+    for note in dnp3.restart_evidence(msgs):
+        print(f"\n{note}")
 
     if args.controls or not (args.timeline):
         print(section("control operations"))
+        answers = dnp3.outcomes(msgs)
         rows = []
         for m in msgs:
             if m.app_func not in CONTROL_FUNCS:
                 continue
             rows.append([m.frame, ts(m.ts), m.src, m.dst, m.link_src, m.link_dst,
-                         m.app_func, "; ".join(m.objects[:3])])
+                         m.app_func, "; ".join(m.objects[:3]),
+                         answers[id(m)].text() if id(m) in answers else "-"])
             if args.limit and len(rows) >= args.limit:
                 break
         print(table(rows, ["frame", "time", "ip src", "ip dst", "dnp3 src",
-                           "dnp3 dst", "function", "objects"]))
+                           "dnp3 dst", "function", "objects", "outcome"]))
 
     if args.timeline:
         print(section("timeline"))

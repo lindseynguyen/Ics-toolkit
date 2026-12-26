@@ -15,6 +15,8 @@ import struct
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from .outcome import ACCEPTED, REFUSED, Outcome
+
 ISO_TSAP_PORT = 102
 
 ROSCTR = {0x01: "job", 0x02: "ack", 0x03: "ack-data", 0x07: "userdata"}
@@ -35,10 +37,18 @@ AREAS = {
     0x1E: "counter", 0x1F: "timer",
 }
 
+# How an item is addressed in the request (S7ANY). The data section has its own,
+# different set of codes - see DATA_LEN_IN_BITS.
 TRANSPORT_SIZE = {
-    0x00: "null", 0x03: "bit", 0x04: "byte/word/dword", 0x05: "integer",
-    0x06: "dint", 0x07: "real", 0x09: "octet-string", 0x0A: "string",
+    0x01: "bit", 0x02: "byte", 0x03: "char", 0x04: "word", 0x05: "int",
+    0x06: "dword", 0x07: "dint", 0x08: "real", 0x09: "date",
+    0x0A: "time-of-day", 0x0B: "time", 0x0C: "s5time", 0x0F: "date-and-time",
+    0x1C: "counter", 0x1D: "timer",
 }
+
+# Data-section codes whose length field counts bits: BIT, BYTE/WORD, INTEGER.
+# DINTEGER (6), REAL (7) and OCTET STRING (9) count bytes.
+DATA_LEN_IN_BITS = {0x03, 0x04, 0x05}
 
 RETURN_CODES = {
     0x00: "n/a (request)", 0x01: "hardware-fault", 0x03: "access-denied",
@@ -122,6 +132,9 @@ class S7Msg:
     subfunc: Optional[str] = None
     detail: str = ""
     raw: bytes = b""
+    client_port: int = 0
+    write_codes: List[int] = field(default_factory=list)   # one per written item
+    read_data: bytes = b""                                 # values in a Read Var answer
 
     def summary(self) -> str:
         bits = [self.proto, self.rosctr, self.function or self.subfunc or ""]
@@ -192,9 +205,7 @@ def _decode_items(param: bytes, data: bytes, writing: bool) -> List[S7Item]:
         rc = data[doff]
         tsz = data[doff + 1]
         length = struct.unpack_from(">H", data, doff + 2)[0]
-        nbytes = length // 8 if tsz in (0x03, 0x04, 0x05, 0x06, 0x07) and tsz != 0x09 else length
-        if tsz in (0x09, 0x0A):
-            nbytes = length
+        nbytes = (length + 7) // 8 if tsz in DATA_LEN_IN_BITS else length
         raw = data[doff + 4:doff + 4 + nbytes]
         it.rc = RETURN_CODES.get(rc, f"0x{rc:02x}")
         it.value_raw = raw
@@ -204,20 +215,26 @@ def _decode_items(param: bytes, data: bytes, writing: bool) -> List[S7Item]:
 
 
 def _interpret(raw: bytes, it: S7Item) -> Any:
+    """Value of an item, by its declared type."""
     if not raw:
         return None
-    if it.transport == "real" or (len(raw) == 4 and it.count * 4 == len(raw)):
-        try:
-            return round(struct.unpack(">f", raw[:4])[0], 6)
-        except struct.error:
-            pass
-    if len(raw) == 1:
-        return raw[0]
-    if len(raw) == 2:
-        return struct.unpack(">h", raw)[0]
-    if len(raw) == 4:
-        return struct.unpack(">i", raw)[0]
-    return raw.hex()
+    fmt = {"real": ">f", "int": ">h", "word": ">H", "dint": ">i",
+           "dword": ">I", "bit": ">B"}.get(it.transport)
+    if fmt:
+        size = struct.calcsize(fmt)
+        vals = [struct.unpack_from(fmt, raw, i)[0]
+                for i in range(0, len(raw) - size + 1, size)]
+        if it.transport == "real":
+            vals = [round(v, 6) for v in vals]
+        if vals:
+            return vals[0] if len(vals) == 1 else vals
+    if it.transport == "byte":
+        if len(raw) == 1:
+            return raw[0]
+        if len(raw) == 4:
+            # many clients move a REAL as four bytes, so offer that reading
+            return f"0x{raw.hex()} (as real: {round(struct.unpack('>f', raw)[0], 6)})"
+    return "0x" + raw.hex()
 
 
 def _decode_s7(msg: S7Msg, pdu: bytes) -> None:
@@ -241,6 +258,10 @@ def _decode_s7(msg: S7Msg, pdu: bytes) -> None:
     msg.function = FUNCTIONS.get(fn, f"func-0x{fn:02x}")
     if fn in (0x04, 0x05):
         msg.items = _decode_items(param, data, writing=(fn == 0x05))
+        if fn == 0x05 and msg.rosctr == "ack-data" and len(param) >= 2:
+            msg.write_codes = list(data[:param[1]])
+        elif fn == 0x04 and msg.rosctr == "ack-data":
+            msg.read_data = data
     elif fn in (0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F):
         txt = bytes(b for b in param[1:] if 32 <= b < 127).decode("ascii", "replace")
         if "_" in txt:
@@ -313,7 +334,8 @@ def extract(packets, port: int = ISO_TSAP_PORT) -> List[S7Msg]:
         if p.sport != port and p.dport != port:
             continue
         for ptype, pdu in _tpkt_pdus(p.payload):
-            msg = S7Msg(frame=p.index, ts=p.ts, src=p.src or "", dst=p.dst or "", raw=pdu)
+            msg = S7Msg(frame=p.index, ts=p.ts, src=p.src or "", dst=p.dst or "", raw=pdu,
+                        client_port=(p.sport if p.dport == port else p.dport) or 0)
             if ptype == 0xE0:
                 msg.proto, msg.rosctr = "cotp", "connect-request"
                 msg.detail = "TSAP negotiation"
@@ -332,6 +354,48 @@ def extract(packets, port: int = ISO_TSAP_PORT) -> List[S7Msg]:
             else:
                 continue
             out.append(msg)
+    return out
+
+
+def outcomes(msgs: List[S7Msg]) -> Dict[int, Outcome]:
+    """id(job) -> what the partner answered.
+
+    Pairs on connection and PDU reference. A Write Var answer needs two looks:
+    the header can be clean while a single item carries an error code.
+    """
+    pend: Dict[Tuple, S7Msg] = {}
+    out: Dict[int, Outcome] = {}
+    for m in msgs:
+        if m.proto != "s7comm":
+            continue
+        if m.rosctr == "job":
+            pend[(m.src, m.dst, m.client_port, m.pduref)] = m
+            out[id(m)] = Outcome()
+        elif m.rosctr in ("ack", "ack-data"):
+            key = (m.dst, m.src, m.client_port, m.pduref)
+            job = pend.get(key)
+            if job is None or (m.function and m.function != job.function):
+                continue
+            del pend[key]
+            bad = [(i, c) for i, c in enumerate(m.write_codes, 1) if c != 0xFF]
+            if m.error:
+                res = Outcome(REFUSED, m.error, m.frame)
+            elif bad:
+                why = "; ".join(f"item {i}: {RETURN_CODES.get(c, f'0x{c:02x}')}"
+                                for i, c in bad)
+                # some items written and some not is still a change
+                partly = len(bad) < len(m.write_codes)
+                res = Outcome(ACCEPTED if partly else REFUSED,
+                              ("partly, " if partly else "") + why, m.frame)
+            else:
+                res = Outcome(ACCEPTED, "", m.frame)
+            if m.read_data and len(job.raw) >= 10:
+                # the answer carries values only; the addresses are in the job
+                plen = struct.unpack_from(">H", job.raw, 6)[0]
+                job.items = _decode_items(job.raw[10:10 + plen], m.read_data, False)
+            for it, code in zip(job.items, m.write_codes):
+                it.rc = RETURN_CODES.get(code, f"0x{code:02x}")
+            out[id(job)] = res
     return out
 
 

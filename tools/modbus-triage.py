@@ -96,14 +96,15 @@ def main() -> None:
     def writes() -> None:
         print(section("write operations"))
         rows = []
-        for m in msgs:
-            if m.is_response or m.func not in (5, 6, 15, 16, 22, 23):
+        for m, resp in modbus.pair(msgs):
+            if m.func not in (5, 6, 15, 16, 22, 23):
                 continue
             vals = m.values or m.bits
             rows.append([m.frame, ts(m.ts), m.src, m.dst, m.unit, m.name,
-                         m.ref(), ",".join(str(v) for v in vals[:12])])
+                         m.ref(), ",".join(str(v) for v in vals[:12]),
+                         modbus.outcome(resp).text()])
         print(table(rows, ["frame", "time", "src", "dst", "unit", "function",
-                           "address", "value(s)"]))
+                           "address", "value(s)", "outcome"]))
 
     def floats() -> None:
         print(section("register pairs as IEEE-754 single"))

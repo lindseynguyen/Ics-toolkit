@@ -102,10 +102,12 @@ def make_bacnet(path: str) -> None:
             err = bytes([0x50, 20 + n, 0x11, 0x91, 0x04, 0x91, 0x1A])
             w.udp(bc, attacker, 47808, 47808, bvlc(err))
 
-    # then the same accepted password against each zone controller, in order
+    # then the same accepted password against each zone controller, in order.
+    # disable-initiation (2), not disable (1): a disabled device would no longer
+    # answer the writes that follow
     for i, z in enumerate(zones):
         pw = "Rivermill24"
-        body = ctx(1, bytes([0x01])) + bytes([0x2D, len(pw) + 1, 0x00]) + pw.encode()
+        body = ctx(1, bytes([0x02])) + bytes([0x2D, len(pw) + 1, 0x00]) + pw.encode()
         req = bytes([0x00, 0x05, 40 + i, 0x11]) + body
         w.udp(attacker, z, 47808, 47808, bvlc(req))
         w.udp(z, attacker, 47808, 47808, bvlc(bytes([0x20, 40 + i, 0x11])))
@@ -114,7 +116,7 @@ def make_bacnet(path: str) -> None:
                 (objid(4, 10 + i), 85, b"\x91\x01"),
                 (objid(4, 20 + i), 85, b"\x91\x00"),
                 (objid(3, 30 + i), 81, b"\x91\x01"))):
-            iid = 50 + i * 3 + j          # invoke id riêng cho từng yêu cầu
+            iid = 50 + i * 3 + j          # a separate invoke id per request
             wp = bytes([0x00, 0x05, iid, 0x0F]) + ctx(0, obj) + ctx(1, bytes([prop])) \
                 + b"\x3e" + val + b"\x3f" + ctx(4, bytes([8]))
             w.udp(attacker, z, 47808, 47808, bvlc(wp))
@@ -167,20 +169,22 @@ def make_s7(path: str) -> None:
         data = b"\xff\x09\x00\x04" + struct.pack(">HH", szl, 0x0000)
         w.tcp(atk, plc1, 50001, 102, s7_userdata(10 + i, 0x04, 0x01, data))
         w.tcp(plc1, atk, 102, 50001, s7_userdata(10 + i, 0x04, 0x01, data + b"\x00" * 8))
-    # read then write a real value (CL2 dose 4.25 mg/L)
-    item = b"\x12\x0a\x10\x07\x00\x01\x00\x01\x84" + (0x0010).to_bytes(3, "big")
+    # read then write a real value (CL2 dose 4.25 mg/L). REAL is 8 in the item
+    # address and 7 in the data section, where its length counts bytes
+    item = b"\x12\x0a\x10\x08\x00\x01\x00\x01\x84" + (0x0010).to_bytes(3, "big")
     w.tcp(atk, plc1, 50001, 102, s7_job(20, b"\x04\x01" + item))
     val = struct.pack(">f", 1.5)
-    w.tcp(plc1, atk, 102, 50001, s7_ack(20, b"\x04\x01", b"\xff\x07\x00\x20" + val))
+    w.tcp(plc1, atk, 102, 50001, s7_ack(20, b"\x04\x01", b"\xff\x07\x00\x04" + val))
     w.tcp(atk, plc1, 50001, 102,
-          s7_job(21, b"\x05\x01" + item, b"\x00\x07\x00\x20" + struct.pack(">f", 4.25)))
+          s7_job(21, b"\x05\x01" + item, b"\x00\x07\x00\x04" + struct.pack(">f", 4.25)))
     w.tcp(plc1, atk, 102, 50001, s7_ack(21, b"\x05\x01", b"\xff"))
     # block download of three blocks
     for blk in ("_0800001P", "_0A00005P", "_0E00012P"):
         param = b"\x1a\x00\x00\x00\x00\x00\x09" + blk.encode()
         w.tcp(atk, plc1, 50001, 102, s7_job(30, param))
         w.tcp(plc1, atk, 102, 50001, s7_ack(30, b"\x1a\x00"))
-    # CPU STOP rejected by both PLCs
+    # CPU STOP rejected by both PLCs (0x8104: service not implemented on the
+    # module, or a frame error)
     for plc in (plc1, plc2):
         param = b"\x29\x00\x00\x00\x00\x09P_PROGRAM"
         w.tcp(atk, plc, 50001, 102, s7_job(40, param))

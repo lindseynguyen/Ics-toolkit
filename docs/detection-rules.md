@@ -55,8 +55,8 @@ choice at offset 9, the S7 function code at 17, the Modbus function code at 7.
 Those offsets hold for the common case: one message per packet, no BACnet
 routing header, no COTP segmentation.
 
-A rule that never fires is worse than no rule, so the offsets are verified
-against real traffic:
+A rule that cannot match is worse than no rule, because it looks like coverage.
+So the offsets are checked against the synthetic captures:
 
 ```bash
 python3 tests/check_rule_offsets.py fixtures/

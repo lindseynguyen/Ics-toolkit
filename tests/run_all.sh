@@ -66,7 +66,13 @@ run "$T/modbus-triage.py"     "$FX/modbus_plc.pcap" --all-ports --quiet-size
 
 echo "--- detection rule offsets"
 if ! python3 "$ROOT/tests/check_rule_offsets.py" "$FX" > /dev/null; then
-  echo "FAILED: rule offsets do not match real traffic"
+  echo "FAILED: rule offsets do not match the synthetic captures"
+  fail=$((fail + 1))
+fi
+
+echo "--- command outcomes (accepted / refused / no reply)"
+if ! python3 "$ROOT/tests/test_outcomes.py" > /dev/null; then
+  echo "FAILED: command outcomes"
   fail=$((fail + 1))
 fi
 

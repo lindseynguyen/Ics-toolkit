@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Verify that the byte offsets used by the generated Suricata rules match
-real traffic.
+the packets in the synthetic captures.
 
-A detection rule that does not fire is worse than no rule, so the offsets the
+A rule that cannot match is worse than no rule, because it looks like coverage. So the offsets the
 rule generator relies on are checked against the synthetic captures, where the
 expected content is known.
 
@@ -71,7 +71,7 @@ def main() -> int:
         for f in failures:
             print("  -", f)
         return 1
-    print("\nevery generated rule offset matches real traffic")
+    print("\nevery checked rule offset matches the synthetic captures")
     return 0
 
 

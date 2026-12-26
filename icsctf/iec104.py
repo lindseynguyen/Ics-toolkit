@@ -7,6 +7,8 @@ import struct
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from .outcome import ACCEPTED, REFUSED, Outcome
+
 IEC104_PORT = 2404
 
 TYPE_IDS = {
@@ -99,6 +101,7 @@ class Iec104Msg:
     sq: bool = False
     objects: List[InfoObject] = field(default_factory=list)
     raw: bytes = b""
+    client_port: int = 0
 
     def summary(self) -> str:
         if self.fmt == "U":
@@ -238,7 +241,8 @@ def extract(packets, port: int = IEC104_PORT) -> List[Iec104Msg]:
                 break
             c1, c2, c3, c4 = apdu[0], apdu[1], apdu[2], apdu[3]
             m = Iec104Msg(frame=p.index, ts=p.ts, src=p.src or "", dst=p.dst or "",
-                          fmt="I", raw=apdu)
+                          fmt="I", raw=apdu,
+                          client_port=(p.sport if p.dport == port else p.dport) or 0)
             if c1 & 0x01 == 0:
                 m.fmt = "I"
                 m.tx = ((c2 << 8) | c1) >> 1
@@ -268,6 +272,35 @@ def extract(packets, port: int = IEC104_PORT) -> List[Iec104Msg]:
 
 COMMAND_TYPES = {45, 46, 47, 48, 49, 50, 51, 58, 59, 60, 61, 62, 63,
                  100, 101, 102, 103, 104, 105}
+# general interrogation, counter interrogation, read: a master does these all
+# day, and they change nothing in the plant
+POLL_TYPES = {100, 101, 102}
+
+
+def outcomes(msgs: List[Iec104Msg]) -> Dict[int, Outcome]:
+    """id(activation) -> what the station confirmed.
+
+    A select and its execute are paired separately: a positive confirmation of
+    the select has operated nothing yet.
+    """
+    pend: Dict[Tuple, Iec104Msg] = {}
+    out: Dict[int, Outcome] = {}
+    for m in msgs:
+        if m.type_id not in COMMAND_TYPES:
+            continue
+        first = m.objects[0] if m.objects else None
+        point = (m.client_port, m.ca, m.type_id, first.ioa if first else None,
+                 first.select if first else None)
+        if m.cot == "activation" and not m.negative:
+            pend[(m.src, m.dst) + point] = m
+            out[id(m)] = Outcome()
+        elif m.cot == "activation confirmation" or m.negative:
+            req = pend.pop((m.dst, m.src) + point, None)
+            if req is not None:
+                out[id(req)] = Outcome(REFUSED if m.negative else ACCEPTED,
+                                       "negative confirmation" if m.negative else "",
+                                       m.frame)
+    return out
 
 
 def command_timeline(msgs: List[Iec104Msg]) -> List[Iec104Msg]:

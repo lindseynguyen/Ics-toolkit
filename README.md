@@ -108,12 +108,12 @@ python3 tools/triage-plan.py evidence/*
 
 | Tool | Purpose |
 |---|---|
-| `tools/timeline.py` | one UTC timeline from every artefact in a case - captures, auth logs, shell history, CSV exports - each row carrying the frame or line number it came from |
+| `tools/timeline.py` | one UTC timeline from every artefact in a case - captures, auth logs, shell history, CSV exports - each row carrying the frame or line number it came from, and each command marked accepted, refused or not answered |
 | `tools/make-rules.py` | turn what a capture shows into deployable Suricata, Zeek and Sigma rules, with the host allow-lists inferred and the attacker excluded from them |
 | `tools/triage-plan.py` | identify any set of artefacts and print the recommended order of analysis, with the commands ready to paste |
 | `tools/pcap-overview.py` | first pass on any capture: hosts, conversations, protocol identification, scan heuristics, fragmentation warning |
 | `tools/bacnet-triage.py` | BACnet/IP: device inventory, service usage, DeviceCommunicationControl / ReinitializeDevice password attempts with accepted-vs-failed counts, writeProperty targets and priorities |
-| `tools/s7-triage.py` | S7comm / S7comm-plus: endpoints and roles, SZL diagnostic reads, block upload/download, CPU STOP and why it was refused, IEEE-754 tag writes |
+| `tools/s7-triage.py` | S7comm / S7comm-plus: endpoints and roles, SZL diagnostic reads, block upload/download, CPU STOP attempts and the PLC's answer, typed tag values with per-item write results |
 | `tools/modbus-triage.py` | Modbus/TCP: function-code inventory, register and coil map, write operations, exception trails, scan heuristics, float word-order reconstruction, ASCII in registers |
 | `tools/iec104-triage.py` | IEC 60870-5-104: APCI session state, ASDU inventory, IOA map, control-direction timeline, select-before-operate audit |
 | `tools/dnp3-triage.py` | DNP3: link-layer addressing, application function codes, IIN flags, CROB and analog-output command decoding |
@@ -230,11 +230,16 @@ See [`docs/large-captures.md`](docs/large-captures.md).
 python3 tests/make_fixtures.py fixtures/
 bash tests/run_all.sh fixtures/
 python3 tests/check_rule_offsets.py fixtures/
+python3 tests/test_outcomes.py
 ```
 
 `check_rule_offsets.py` matters: it asserts that the byte offsets the generated
-Suricata rules rely on actually match real traffic, because a rule that never
-fires is worse than no rule.
+Suricata rules rely on match the packets in the synthetic captures, because a
+rule that cannot match is worse than no rule: it looks like coverage.
+
+`test_outcomes.py` checks that a command is only called accepted when the device
+said so, including failed items behind a clean header, reused transaction ids
+and commands nobody answered.
 
 `make_fixtures.py` builds synthetic BACnet, S7comm, Modbus, IEC-104, DNP3 and
 TDS captures plus a Game Boy ROM with an embedded zlib archive and a `.COM`

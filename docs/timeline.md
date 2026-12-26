@@ -32,10 +32,32 @@ That reference is the point: every sentence in your report stays checkable by
 someone else.
 
 ```
-2023-11-14T22:13:20.200Z  impact  10.20.30.77  10.20.30.10  DCC with password 'x' accepted   frame 20  bms.pcap
-2023-11-14T22:13:20.280Z  impact  10.20.30.77  10.20.30.11  wrote out-of-service = 1 on BI:30 frame 28  bms.pcap
-2023-11-14T22:13:24.000Z  impact  -            -            an offensive tool was run: nmap   line 8   bash_history
+2023-11-14T22:13:20.200Z  impact      10.20.30.77    10.20.30.10    DCC with password 'x' was accepted                  frame 20  bms.pcap
+2023-11-14T22:13:20.210Z  suspicious  192.168.70.66  192.168.70.11  plc-stop requested: refused, reply frame 22         frame 21  wtp.pcap
+2023-11-14T22:13:20.050Z  suspicious  10.60.2.5      10.60.2.30     cold-restart commanded: no reply in the capture     frame 5   rtu.pcap
 ```
+
+(shortened to fit)
+
+## Sent is not the same as done
+
+For BACnet, S7comm, Modbus, IEC-104 and DNP3 the timeline pairs each command
+with the device's answer and states one of three results:
+
+| Result | Meaning |
+|---|---|
+| accepted | the device confirmed it |
+| refused | the device answered with an error, exception or negative status |
+| no reply | nothing in the capture answers it. Unknown, not a success |
+
+Only an accepted command is rated `impact`. Commands without a reply are rated
+`suspicious` and listed again in their own section, so they are not lost. Many
+of them together usually means the capture saw one direction only.
+
+Three limits. "Accepted" is a protocol answer: confirm the effect with a later
+read, a measured value or the historian. A TCP retransmission can show up as a
+second request without a reply. And S7comm-plus payloads are not decoded, so
+those commands get no result.
 
 ## Severity
 
@@ -45,8 +67,8 @@ Four levels, and they are a filter, not a verdict:
 |---|---|
 | `context` | background: a login, a routine message |
 | `recon` | someone is looking: discovery sweeps, SZL reads, failed logins |
-| `suspicious` | behaviour that is wrong for the host doing it: enumeration, refused password attempts, cleartext credentials |
-| `impact` | something changed: a value written, an account created, a reporting channel silenced |
+| `suspicious` | behaviour that is wrong for the host doing it: enumeration, refused password attempts, commands that were refused or never answered, cleartext credentials |
+| `impact` | something changed: a write or command the device accepted, an account created, a reporting channel silenced |
 
 `--min-severity suspicious` is the usual working view. `impact` alone gives you
 the short list to put in front of a plant manager.

@@ -63,7 +63,8 @@ password       : optional character string
 ```
 
 `disable` tells a device to stop responding to **all** BACnet traffic except
-DCC itself. The device stays powered, its link lights stay on, and the
+DCC itself and `ReinitializeDevice`. (`disable-initiation` only stops it from
+sending on its own: it still answers requests, including writes.) The device stays powered, its link lights stay on, and the
 operator workstation simply sees everything time out. That is a complete
 denial of the monitoring and control function with one packet - and the only
 protection is an optional password, sent in cleartext, with no rate limiting

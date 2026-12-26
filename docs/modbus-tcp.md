@@ -66,6 +66,13 @@ unit ids produces a trail of exception 11 or 2 - a reliable scan signature.
 Reads are not harmless in context: a sustained high-rate poll can overrun a
 small PLC's communication stack and cause a watchdog fault.
 
+## Did the write work?
+
+A normal reply repeats the function code. A refusal is the function code plus
+0x80 and an exception code. FC 5 and 6 echo the value, but the reply to FC 15
+and 16 carries only the start address and the quantity, so take the values from
+the request. `modbus-triage.py --writes` pairs the two and prints the outcome.
+
 ## Hardening
 
 - Modbus has no authentication. Treat every reachable TCP/502 as writable by

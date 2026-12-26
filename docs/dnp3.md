@@ -60,9 +60,23 @@ plus a status octet - this is how a setpoint is pushed.
 
 ## IIN flags worth alerting on
 
-`device-restart` (the outstation rebooted), `config-corrupt`,
+`device-restart` (the outstation has restarted since the master last cleared
+the flag), `config-corrupt`,
 `event-buffer-overflow` (events were lost - possibly a flood used to hide
 something), `already-executing`, `func-not-supported`.
+
+`device-restart` stays set until the master clears it. Seen *before* a restart
+command, it says nothing about that command. It supports a real restart when it
+was clear before the command and set after it. `dnp3-triage.py` makes that
+comparison for you.
+
+## Did the control work?
+
+The response to select, operate and direct-operate returns the control object
+with its **status** octet: 0 is success, anything else is a refusal (2 no
+select, 7 local mode, and so on). Direct operate without acknowledgement
+(function 6) never gets a response, so the capture cannot show the result. The
+`outcome` column keeps these three cases apart.
 
 ## Secure Authentication
 

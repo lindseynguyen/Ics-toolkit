@@ -51,7 +51,7 @@ size:
 | Data block | 0x84 | `DBn.DBX b.x` |
 | Instance DB | 0x85 | `DI` |
 
-Transport size 0x07 is `real`: four bytes, **big-endian IEEE-754**. A chemical
+In an item address, transport size 0x08 is `real`: four bytes, **big-endian IEEE-754**. A chemical
 dose, a flow setpoint or a level limit written as a real is read directly with
 `struct.unpack('>f', ...)`. Byte order mistakes here produce absurd values -
 if your dose comes out as 1e-38, you swapped the endianness.
@@ -107,9 +107,21 @@ A `plc-stop` job answered with an error typically means one of:
 - **F-CPU / safety program** restrictions, where a stop is only allowed
   through a controlled sequence.
 
+The error on the wire is often vaguer than that. Error class 0x81 code 0x04,
+for example, only says that the service is not implemented on the module or
+that the frame was faulty. So record the code, and do not name a cause from it
+alone.
+
 The precise reason is in the diagnostic buffer (SZL 0x00A0) and the
 mode-transition cause (SZL 0x0424) as a human-readable text - which is why
 challenge sets often ship a PCS 7 diagnostics export alongside the capture.
+
+## Did the write work?
+
+A Write Var answer has to be read twice. The header can carry error class 0
+while one item in the data section has a return code other than 0xFF. The
+`outcome` column checks both, and says `partly` when only some items were
+written.
 
 ## S7comm-plus
 

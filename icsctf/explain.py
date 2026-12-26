@@ -156,14 +156,15 @@ def interpret(tool: str, args: List[str], out: str) -> List[str]:
             notes.append("The attempts table counts every "
                          "DeviceCommunicationControl or ReinitializeDevice "
                          "request per attacker/target pair. 'failed/no-resp' "
-                         "are the refusals - BACnet answers a wrong password "
+                         "covers refusals and requests nobody answered; the "
+                         "outcome column separates them. BACnet answers a wrong password "
                          "with an error of class 'security' and code "
                          "'password-failure'.")
             if ok:
                 notes.append("At least one password was accepted (answered with "
-                             "a SimpleACK). From that point the device was "
-                             "under the sender's control; everything after it "
-                             "in the timeline is the consequence.")
+                             "a SimpleACK). The sender could now silence or restart "
+                             "that device. The same password often works on "
+                             "others, so look for it in the rows below.")
             if total:
                 notes.append("When you need a count of attempts against "
                              "one target, read that target's row: total "
@@ -213,10 +214,11 @@ def interpret(tool: str, args: List[str], out: str) -> List[str]:
         if "cpu stop requested" in low:
             if re.search(r"class 0x[0-9a-f]{2} code 0x[0-9a-f]{2}", low):
                 notes.append("The CPU STOP was refused: the response carries a "
-                             "non-zero error class. Usual reasons are the mode "
-                             "keyswitch not being in a remote-settable "
-                             "position, a protection level that requires a "
-                             "password, or know-how protection on the blocks. "
+                             "non-zero error class. Usual reasons are a mode "
+                             "selector in a position that does not allow remote "
+                             "changes, a protection level that requires a "
+                             "password, or a CPU that does not offer the "
+                             "service. "
                              "The exact wording is in the PLC's diagnostic "
                              "buffer, which is why these challenges ship a "
                              "diagnostics export alongside the capture.")
@@ -253,7 +255,9 @@ def interpret(tool: str, args: List[str], out: str) -> List[str]:
                          "Code 2 means illegal address, 11 means a gateway got "
                          "no answer from the serial device behind it.")
         if "write operations" in low and _count_rows(_section(out, "write operations")) > 0:
-            notes.append("Writes changed plant state. Function 5 forces one "
+            notes.append("The outcome column says what the device answered: only "
+                         "an accepted write is known to have reached the "
+                         "register. Function 5 forces one "
                          "coil (an on/off output), 6 writes one register, 15 and "
                          "16 write blocks. A coil forced to 0 is often an alarm "
                          "being silenced; a register write is often a setpoint "
@@ -313,22 +317,25 @@ def interpret(tool: str, args: List[str], out: str) -> List[str]:
     # -------------------------------------------------------------------- DNP3
     if tool.startswith("dnp3"):
         if "disable-unsolicited" in low:
-            notes.append("Unsolicited reporting was disabled: the outstation "
-                         "stops volunteering events, so the master only sees "
-                         "what it polls for. Classic inhibit-then-impair "
-                         "ordering.")
+            notes.append("Someone told the outstation to stop volunteering "
+                         "events. If it accepted, the master only sees what it "
+                         "polls for. Classic inhibit-then-impair ordering.")
         if "cold-restart" in low or "warm-restart" in low:
-            notes.append("A restart was commanded. For an RTU that is an "
-                         "outage of monitoring and control for as long as it "
-                         "takes to come back.")
+            notes.append("A restart was commanded. If the RTU carried it out, "
+                         "that is an outage of monitoring and control for as "
+                         "long as it takes to come back.")
         if "crob" in low:
-            notes.append("A CROB operated a digital output. LATCH_ON/OFF holds "
+            notes.append("A CROB is the message that operates a digital output; "
+                         "the outcome column says whether the outstation "
+                         "confirmed it. LATCH_ON/OFF holds "
                          "a state; PULSE_ON closes a contact for the on-time "
                          "given. On a substation device this is how a breaker "
                          "is tripped or closed.")
         if "device-restart" in low:
-            notes.append("The outstation reported the device-restart flag, so it "
-                         "really did reboot - the command took effect.")
+            notes.append("The outstation reported the device-restart flag. It "
+                         "stays set until the master clears it, so it is only "
+                         "evidence of a commanded restart when it was clear "
+                         "before the command and set after it.")
         return notes
 
     # --------------------------------------------------------------- creds

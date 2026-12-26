@@ -453,24 +453,29 @@ def extract(packets, port: int = BACNET_PORT) -> List[BacnetMsg]:
     return out
 
 
-def correlate(msgs: List[BacnetMsg]) -> Dict[Tuple[str, str, int], Dict[str, Any]]:
+def correlate(msgs: List[BacnetMsg]) -> Dict[Tuple[str, str, int, int], Dict[str, Any]]:
     """Pair confirmed requests with their SimpleACK / ComplexACK / Error.
 
-    Key: (requester, target, invoke_id) of the latest request seen; the value
-    records the outcome so password attempts can be counted as
-    failed vs successful without eyeballing the capture.
+    Key: (requester, target, invoke_id, request frame); the value records the
+    outcome so password attempts can be counted as failed vs successful without
+    eyeballing the capture. The invoke id is one octet and wraps, so it cannot
+    identify a request on its own. An identical request repeated before any
+    answer is a retry and is counted once.
     """
-    pending: Dict[Tuple[str, str, int], BacnetMsg] = {}
-    results: Dict[Tuple[str, str, int], Dict[str, Any]] = {}
+    pending: Dict[Tuple[str, str, int], Tuple[str, str, int, int]] = {}
+    results: Dict[Tuple[str, str, int, int], Dict[str, Any]] = {}
     for m in msgs:
         if m.pdu_type == "confirmed-request" and m.invoke_id is not None:
-            key = (m.src, m.dst, m.invoke_id)
-            pending[key] = m
+            open_key = pending.get((m.src, m.dst, m.invoke_id))
+            if open_key and m.raw_apdu and results[open_key]["request"].raw_apdu == m.raw_apdu:
+                continue
+            key = (m.src, m.dst, m.invoke_id, m.frame)
+            pending[(m.src, m.dst, m.invoke_id)] = key
             results[key] = {"request": m, "outcome": "no-response", "response": None}
         elif m.pdu_type in ("simple-ack", "complex-ack", "error", "reject", "abort") \
                 and m.invoke_id is not None:
-            key = (m.dst, m.src, m.invoke_id)
-            if key in results:
+            key = pending.pop((m.dst, m.src, m.invoke_id), None)
+            if key is not None:
                 results[key]["outcome"] = "ok" if m.pdu_type.endswith("ack") else m.pdu_type
                 results[key]["response"] = m
     return results

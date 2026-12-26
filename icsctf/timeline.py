@@ -19,6 +19,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, Iterable, List, Optional
 
 from . import bacnet, creds, dnp3, iec104, modbus, pcapio, s7comm
+from .outcome import NO_REPLY, Outcome
 
 # severity: 0 context, 1 reconnaissance, 2 suspicious, 3 impact on the process
 SEVERITY_NAME = {0: "context", 1: "recon", 2: "suspicious", 3: "impact"}
@@ -59,6 +60,17 @@ def _ev(pkt_ts, src, kind, summary, actor="", target="", frame=None,
                  severity=severity, detail=detail, tags=tags or [])
 
 
+def _cmd(m, src, kind, what: str, res: Outcome, tags=None, accepted_sev=3) -> Event:
+    """An event for a command, stating what the device answered.
+
+    Only a confirmed command is rated as impact. An unanswered one is tagged so
+    a report can list what is still unknown.
+    """
+    return _ev(m.ts, src, kind, f"{what}: {res.text()}", m.src, m.dst, m.frame,
+               res.severity(accepted_sev),
+               tags=(tags or []) + (["unanswered"] if res.status == NO_REPLY else []))
+
+
 def from_capture(path: str, **filters) -> List[Event]:
     """Significant protocol events from one capture."""
     out: List[Event] = []
@@ -76,21 +88,28 @@ def from_capture(path: str, **filters) -> List[Event]:
         for res in results.values():
             m = res["request"]
             ok = res["outcome"] == "ok"
+            silent = res["outcome"] == "no-response"
+            open_tag = ["unanswered"] if silent else []
             if m.service in ("deviceCommunicationControl", "reinitializeDevice"):
-                verb = "accepted" if ok else "refused"
+                verb = ("accepted" if ok else "not answered in the capture" if silent
+                        else "refused")
                 out.append(_ev(m.ts, path, "bacnet-" + m.service,
                                f"{m.service} ({m.enable_disable or m.reinit_state or '-'}) "
                                f"with password {m.password!r} was {verb}",
                                m.src, m.dst, m.frame, 3 if ok else 2,
-                               tags=["T0814" if m.service.startswith("device") else "T0858"]))
+                               tags=["T0814" if m.service.startswith("device") else "T0858"]
+                               + open_tag))
             elif m.service in ("writeProperty", "writePropertyMultiple",
                                "atomicWriteFile", "createObject", "deleteObject"):
                 out.append(_ev(m.ts, path, "bacnet-write",
-                               f"wrote {m.prop or 'a property'} = {m.value} on "
+                               ("wrote" if ok else "tried to write")
+                               + f" {m.prop or 'a property'} = {m.value} on "
                                f"{m.object_id or 'an object'}"
-                               + (f" at priority {m.priority}" if m.priority else ""),
+                               + (f" at priority {m.priority}" if m.priority else "")
+                               + ("" if ok else ": no reply in the capture" if silent
+                                  else ": refused"),
                                m.src, m.dst, m.frame, 3 if ok else 2,
-                               tags=["T0836"]))
+                               tags=["T0836"] + open_tag))
         sweeps = [m for m in bmsgs if m.service == "who-Is"]
         if sweeps:
             first = sweeps[0]
@@ -101,31 +120,40 @@ def from_capture(path: str, **filters) -> List[Event]:
     # --- S7comm ----------------------------------------------------------
     smsgs = s7comm.extract(packets)
     if smsgs:
+        answers = s7comm.outcomes(smsgs)
+        paired_refusals = {r.frame for r in answers.values()}
         szl_first: Dict[str, Any] = {}
         for m in smsgs:
             if m.szl_id is not None and m.rosctr == "userdata" and m.src not in szl_first:
                 szl_first[m.src] = m
-            if m.function in ("request-download", "download-block") and m.block:
+            res = answers.get(id(m), Outcome())
+            if m.function == "request-download" and m.block:
+                out.append(_cmd(m, path, "s7-logic-download",
+                                f"asked to download code block {m.block} into the PLC",
+                                res, ["T0821"]))
+            elif m.function == "download-block" and m.block:
+                # the PLC fetches the block, so it is the one sending this job
                 out.append(_ev(m.ts, path, "s7-logic-download",
-                               f"downloaded code block {m.block} into the PLC",
-                               m.src, m.dst, m.frame, 3, tags=["T0821"]))
+                               f"PLC fetched code block {m.block}",
+                               m.dst, m.src, m.frame, 3, tags=["T0821"]))
             elif m.function in ("start-upload", "upload") and m.block:
-                out.append(_ev(m.ts, path, "s7-logic-upload",
-                               f"read block {m.block} out of the PLC",
-                               m.src, m.dst, m.frame, 2, tags=["T0845"]))
+                out.append(_cmd(m, path, "s7-logic-upload",
+                                f"asked to read block {m.block} out of the PLC",
+                                res, ["T0845"], accepted_sev=2))
             elif m.function in ("plc-stop", "plc-control") and m.rosctr == "job":
-                out.append(_ev(m.ts, path, "s7-cpu-control",
-                               f"{m.function} requested ({m.service or '-'})",
-                               m.src, m.dst, m.frame, 3, tags=["T0858"]))
-            elif m.function in ("plc-stop", "plc-control") and m.error:
+                out.append(_cmd(m, path, "s7-cpu-control",
+                                f"{m.function} requested ({m.service or '-'})",
+                                res, ["T0858"]))
+            elif m.function in ("plc-stop", "plc-control") and m.error \
+                    and m.frame not in paired_refusals:
                 out.append(_ev(m.ts, path, "s7-cpu-control-refused",
                                f"PLC refused the request ({m.error})",
                                m.src, m.dst, m.frame, 2))
             elif m.function == "write-var" and m.items and m.rosctr == "job":
                 for it in m.items:
-                    out.append(_ev(m.ts, path, "s7-tag-write",
-                                   f"wrote {it.value} to {it.tag()}",
-                                   m.src, m.dst, m.frame, 3, tags=["T0836"]))
+                    out.append(_cmd(m, path, "s7-tag-write",
+                                    f"write {it.value} to {it.tag()}",
+                                    res, ["T0836"]))
         for src, m in szl_first.items():
             n = sum(1 for x in smsgs if x.src == src and x.szl_id is not None)
             out.append(_ev(m.ts, path, "s7-fingerprint",
@@ -135,14 +163,14 @@ def from_capture(path: str, **filters) -> List[Event]:
     # --- Modbus ----------------------------------------------------------
     mmsgs = modbus.extract(packets)
     if mmsgs:
-        for m in mmsgs:
-            if m.is_response or m.func not in (5, 6, 15, 16, 22, 23):
+        for m, resp in modbus.pair(mmsgs):
+            if m.func not in (5, 6, 15, 16, 22, 23):
                 continue
             vals = m.values or m.bits
-            out.append(_ev(m.ts, path, "modbus-write",
-                           f"{m.name} on unit {m.unit} at {m.ref()} = "
-                           + ",".join(str(v) for v in vals[:6]),
-                           m.src, m.dst, m.frame, 3, tags=["T0855"]))
+            out.append(_cmd(m, path, "modbus-write",
+                            f"{m.name} on unit {m.unit} at {m.ref()} = "
+                            + ",".join(str(v) for v in vals[:6]),
+                            modbus.outcome(resp), ["T0855"]))
         scanners = modbus.scan_candidates(mmsgs)
         for host, info in scanners.items():
             first = next(m for m in mmsgs if m.src == host)
@@ -156,43 +184,53 @@ def from_capture(path: str, **filters) -> List[Event]:
     # --- IEC-104 ---------------------------------------------------------
     imsgs = iec104.extract(packets)
     if imsgs:
+        stations = iec104.outcomes(imsgs)
+        paired_negatives = {r.frame for r in stations.values()}
         for m in imsgs:
             if m.fmt == "U" and m.ufunc and "STOPDT" in m.ufunc:
                 out.append(_ev(m.ts, path, "iec104-stopdt",
                                "STOPDT sent: the station stops reporting while "
                                "the TCP session stays up",
                                m.src, m.dst, m.frame, 3, tags=["T0804"]))
+            elif m.type_id in iec104.POLL_TYPES and m.cot == "activation":
+                out.append(_cmd(m, path, "iec104-poll", m.type_name or "poll",
+                                stations.get(id(m), Outcome()), accepted_sev=0))
             elif m.type_id in iec104.COMMAND_TYPES and m.cot == "activation":
                 for o in (m.objects or [None]):
                     sel = ("select" if o and o.select else
                            "execute" if o and o.select is False else "command")
-                    out.append(_ev(m.ts, path, "iec104-command",
-                                   f"{m.type_name} {sel} on IOA "
-                                   f"{o.ioa if o else '?'} = {o.value if o else '-'}",
-                                   m.src, m.dst, m.frame,
-                                   3 if sel != "select" else 2, tags=["T0855"]))
-            elif m.negative:
+                    name = m.type_name or "command"
+                    if sel != "command":          # type names already say "command"
+                        name += " " + sel
+                    out.append(_cmd(m, path, "iec104-command",
+                                    f"{name} on IOA "
+                                    f"{o.ioa if o else '?'} = {o.value if o else '-'}",
+                                    stations.get(id(m), Outcome()), ["T0855"],
+                                    accepted_sev=3 if sel != "select" else 2))
+            elif m.negative and m.frame not in paired_negatives:
                 out.append(_ev(m.ts, path, "iec104-refused",
                                f"{m.type_name} was refused by the station",
                                m.src, m.dst, m.frame, 2))
 
     # --- DNP3 ------------------------------------------------------------
     dmsgs = dnp3.extract(packets)
+    dres = dnp3.outcomes(dmsgs)
     for m in dmsgs:
+        res = dres.get(id(m), Outcome())
         if m.app_func in ("direct-operate", "direct-operate-no-ack", "operate",
                           "select", "write"):
-            out.append(_ev(m.ts, path, "dnp3-control",
-                           f"{m.app_func}: " + ("; ".join(m.objects[:2]) or "-"),
-                           m.src, m.dst, m.frame, 3, tags=["T0855"]))
+            out.append(_cmd(m, path, "dnp3-control",
+                            f"{m.app_func} " + ("; ".join(m.objects[:2]) or "-"),
+                            res, ["T0855"],
+                            accepted_sev=2 if m.app_func == "select" else 3))
         elif m.app_func in ("cold-restart", "warm-restart", "stop-application"):
-            out.append(_ev(m.ts, path, "dnp3-restart",
-                           f"{m.app_func} commanded on the outstation",
-                           m.src, m.dst, m.frame, 3, tags=["T0814"]))
+            out.append(_cmd(m, path, "dnp3-restart",
+                            f"{m.app_func} commanded on the outstation",
+                            res, ["T0814"]))
         elif m.app_func == "disable-unsolicited":
-            out.append(_ev(m.ts, path, "dnp3-silence",
-                           "unsolicited reporting disabled: the outstation stops "
-                           "volunteering events",
-                           m.src, m.dst, m.frame, 3, tags=["T0804"]))
+            out.append(_cmd(m, path, "dnp3-silence",
+                            "told the outstation to stop volunteering events "
+                            "(disable-unsolicited)", res, ["T0804"]))
 
     # --- cleartext secrets -----------------------------------------------
     for f in creds.harvest(packets):

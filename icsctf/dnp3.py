@@ -6,9 +6,12 @@ Enough to answer "who issued a direct-operate", "which points were written",
 """
 from __future__ import annotations
 
+import re
 import struct
 from dataclasses import dataclass, field
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+from .outcome import ACCEPTED, NO_REPLY, REFUSED, Outcome
 
 DNP3_PORT = 20000
 START = b"\x05\x64"
@@ -70,6 +73,7 @@ class Dnp3Msg:
     objects: List[str] = field(default_factory=list)
     detail: str = ""
     raw: bytes = b""
+    client_port: int = 0
 
     def summary(self) -> str:
         bits = [f"{self.link_src}->{self.link_dst}", self.link_func]
@@ -207,14 +211,17 @@ def extract(packets, port: int = DNP3_PORT) -> List[Dnp3Msg]:
             m = Dnp3Msg(frame=p.index, ts=p.ts, src=p.src or "", dst=p.dst or "",
                         link_src=lsrc, link_dst=ldst,
                         link_func=LINK_FUNCS.get(ctrl & 0x0F, f"lf-{ctrl & 0x0F}"),
-                        raw=frame)
+                        raw=frame,
+                        client_port=(p.sport if p.dport == port else p.dport) or 0)
             body = _destuff(frame[10:])
             if body:
                 # transport header
                 th = body[0]
                 m.detail = f"TH fir={bool(th & 0x40)} fin={bool(th & 0x80)} seq={th & 0x3F}"
                 app = body[1:]
-                if len(app) >= 2:
+                # only the first segment of a fragment starts with an
+                # application header; later ones are continuation data
+                if len(app) >= 2 and th & 0x40:
                     actrl, fn = app[0], app[1]
                     m.seq = actrl & 0x0F
                     m.app_func = APP_FUNCS.get(fn, f"func-{fn}")
@@ -226,3 +233,82 @@ def extract(packets, port: int = DNP3_PORT) -> List[Dnp3Msg]:
                     m.objects = _parse_objects(rest)
             out.append(m)
     return out
+
+
+# status octet a device returns with each control object (IEEE 1815)
+CONTROL_STATUS = {
+    0: "success", 1: "timeout", 2: "no-select", 3: "format-error",
+    4: "not-supported", 5: "already-active", 6: "hardware-error", 7: "local",
+    8: "too-many-objects", 9: "not-authorized", 10: "automation-inhibit",
+    11: "processing-limited", 12: "out-of-range",
+}
+CONTROL_FUNCS = {"select", "operate", "direct-operate"}
+IIN_REFUSALS = {"func-not-supported", "object-unknown", "parameter-error",
+                "already-executing"}
+_STATUS = re.compile(r"status=(\d+)")
+
+
+def outcomes(msgs: List[Dnp3Msg]) -> Dict[int, Outcome]:
+    """id(request) -> what the outstation answered.
+
+    Pairs on the connection, the link addresses and the application sequence
+    number. A control needs its own status octet checked: a response can arrive
+    and still say the output was not operated.
+    """
+    pend: Dict[Tuple, Dnp3Msg] = {}
+    out: Dict[int, Outcome] = {}
+    for m in msgs:
+        if not m.app_func or m.app_func in ("confirm", "unsolicited-response"):
+            continue
+        if m.app_func != "response":
+            out[id(m)] = Outcome()
+            if m.app_func == "direct-operate-no-ack":
+                out[id(m)] = Outcome(NO_REPLY, "this function never gets one")
+                continue
+            pend[(m.src, m.dst, m.client_port, m.link_src, m.link_dst, m.seq)] = m
+            continue
+        req = pend.pop((m.dst, m.src, m.client_port, m.link_dst, m.link_src, m.seq), None)
+        if req is None:
+            continue
+        flags = [f for f in m.iin if f in IIN_REFUSALS]
+        codes = [int(c) for o in m.objects for c in _STATUS.findall(o)]
+        bad = sorted({c for c in codes if c})
+        why = ", ".join(flags + [f"status {c} {CONTROL_STATUS.get(c, 'reserved')}" for c in bad])
+        if req.app_func in CONTROL_FUNCS and not codes and not flags:
+            res = Outcome(NO_REPLY, "answered without a control status", m.frame)
+        elif flags or (codes and all(codes)):
+            res = Outcome(REFUSED, why, m.frame)
+        else:
+            res = Outcome(ACCEPTED, "partly, " + why if bad else "", m.frame)
+        out[id(req)] = res
+    return out
+
+
+def restart_evidence(msgs: List[Dnp3Msg]) -> List[str]:
+    """Is the device-restart flag evidence that a commanded restart happened?
+
+    The flag stays set until the master clears it, so one seen before the
+    command says nothing about the command.
+    """
+    notes: List[str] = []
+    for cmd in msgs:
+        if cmd.app_func not in ("cold-restart", "warm-restart"):
+            continue
+        replies = [m for m in msgs if m.app_func in ("response", "unsolicited-response")
+                   and m.src == cmd.dst and m.link_src == cmd.link_dst]
+        before = [m for m in replies if m.frame < cmd.frame]
+        after = [m for m in replies if m.frame > cmd.frame and "device-restart" in m.iin]
+        was_set = bool(before) and "device-restart" in before[-1].iin
+        head = f"{cmd.app_func} in frame {cmd.frame}: "
+        if after and before and not was_set:
+            notes.append(head + f"device-restart was clear in frame {before[-1].frame} and "
+                         f"set in frame {after[0].frame}, which supports a real restart.")
+        elif after:
+            notes.append(head + f"device-restart is set in frame {after[0].frame}, but the capture "
+                         "does not show it clear before the command, so it may be older.")
+        elif was_set:
+            notes.append(head + f"device-restart was already set in frame {before[-1].frame}, before "
+                         "the command, and no later reply carries it. The restart is not proven.")
+        else:
+            notes.append(head + "no later reply carries device-restart. The restart is not proven.")
+    return notes

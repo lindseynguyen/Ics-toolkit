@@ -10,6 +10,8 @@ import struct
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from .outcome import ACCEPTED, NO_REPLY, REFUSED, Outcome
+
 MODBUS_PORT = 502
 
 FUNCTIONS = {
@@ -52,6 +54,7 @@ class ModbusMsg:
     bits: List[int] = field(default_factory=list)
     exception: Optional[str] = None
     raw: bytes = b""
+    client_port: int = 0
 
     def ref(self) -> str:
         if self.addr is None:
@@ -157,7 +160,7 @@ def extract(packets, port: int = MODBUS_PORT) -> List[ModbusMsg]:
             pdu = buf[off + 7:off + 6 + length]
             m = ModbusMsg(frame=p.index, ts=p.ts, src=p.src or "", dst=p.dst or "",
                           tid=tid, unit=unit, func=0, name="?", is_response=is_resp,
-                          raw=pdu)
+                          raw=pdu, client_port=(p.dport if is_resp else p.sport) or 0)
             _parse_pdu(m, pdu)
             out.append(m)
             off += 6 + length
@@ -165,23 +168,37 @@ def extract(packets, port: int = MODBUS_PORT) -> List[ModbusMsg]:
 
 
 def pair(msgs: List[ModbusMsg]) -> List[Tuple[ModbusMsg, Optional[ModbusMsg]]]:
-    """Pair requests with the response carrying the same transaction id."""
-    pend: Dict[Tuple[str, str, int, int], ModbusMsg] = {}
+    """Pair requests with the response carrying the same transaction id on the
+    same TCP connection. A client that reuses one id is handled too: the reply
+    belongs to its latest request."""
+    pend: Dict[Tuple, ModbusMsg] = {}
     pairs: List[Tuple[ModbusMsg, Optional[ModbusMsg]]] = []
     index: Dict[int, int] = {}
     for m in msgs:
         if not m.is_response:
-            key = (m.src, m.dst, m.tid, m.unit)
+            key = (m.src, m.dst, m.client_port, m.tid, m.unit)
             pend[key] = m
             pairs.append((m, None))
             index[id(m)] = len(pairs) - 1
         else:
-            key = (m.dst, m.src, m.tid, m.unit)
-            req = pend.pop(key, None)
-            if req is not None and id(req) in index:
+            key = (m.dst, m.src, m.client_port, m.tid, m.unit)
+            req = pend.get(key)
+            if req is not None and req.func == m.func:
+                del pend[key]
                 i = index[id(req)]
                 pairs[i] = (req, m)
     return pairs
+
+
+def outcome(resp: Optional[ModbusMsg]) -> Outcome:
+    """What a reply says about the request it was paired with."""
+    if resp is None:
+        return Outcome()
+    if resp.exception == "acknowledge":      # code 5: queued, result still open
+        return Outcome(NO_REPLY, "exception 5: received, still processing", resp.frame)
+    if resp.exception:
+        return Outcome(REFUSED, resp.exception, resp.frame)
+    return Outcome(ACCEPTED, "", resp.frame)
 
 
 def register_map(msgs: List[ModbusMsg]) -> Dict[Tuple[int, int], Dict[str, Any]]:
